@@ -1,5 +1,8 @@
 from pathlib import Path
+import psycopg
+from kb_agent.vectorstore.milvus import resolve_scope
 
+DATA_ROOT = Path("data/zh")
 
 def ingest_text_file(path: Path, tenant_id: str) -> str:
     """将一个 UTF-8 文本文件摄取进知识库，使其内容之后可被该租户检索到。
@@ -17,4 +20,16 @@ def ingest_text_file(path: Path, tenant_id: str) -> str:
         - 目前只需支持纯文本；PDF/Word 等格式留待后续扩展，不在本函数范围内。
         - 需要考虑两个存储之间写入不一致（部分失败）时的处理策略。
     """
+
+    # 读取文档内容
+    text = path.read_text(encoding="utf-8", errors="ignore").strip()
+    if not text:
+        raise ValueError(f"文件内容为空: {path}")
+
+
+    # 获取分类
+    source_path = path.resolve().relative_to(DATA_ROOT.resolve()).as_posix()
+    scope = resolve_scope(source_path)
+
+    with psycopg.connect(PG_DSN)
     raise NotImplementedError

@@ -31,3 +31,7 @@ testpaths = ["tests"]
 [tool.ruff]
 line-length = 100
 src = ["src", "tests"]
+
+
+[project.scripts]
+kb-a = "kb_agent.cli:main"
