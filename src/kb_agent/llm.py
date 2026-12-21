@@ -14,6 +14,7 @@ def get_embeddings() -> OpenAIEmbeddings:
         model=s.embedding_model,
         base_url=s.embedding_base_url,
         api_key=s.embedding_api_key,
+        dimensions=s.embedding_dim,
         # 非 OpenAI 兼容服务通常不接受 token id 输入，需发送原始文本
         check_embedding_ctx_length=False,
     )

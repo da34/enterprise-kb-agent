@@ -1,8 +1,66 @@
 from pathlib import Path
+import re
 import psycopg
+from typing import List
+from kb_agent.config import get_settings
 from kb_agent.vectorstore.milvus import resolve_scope
+from kb_agent.llm import get_embeddings
+from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 DATA_ROOT = Path("data/zh")
+
+_splitter = RecursiveCharacterTextSplitter(
+    chunk_size=800,
+    chunk_overlap=120,
+    separators=[
+        "\n## ",
+        "\n### ",
+        "\n\n",
+        "\n",
+        "。",
+        "！",
+        "？",
+        "；",
+        " ",
+        "",
+    ],
+)
+
+
+def split_text(text: str, chunk_size: int = 800, chunk_overlap: int = 120) -> List[str]:
+    """
+    将长文本按段落、换行优先切分为带重叠的切片列表
+    chunk_size: 单片最大字符串
+    chunk_overlap: 相邻重复字符数
+    """
+
+    text = text.strip()
+
+    if not text:
+        return []
+
+    return [c.strip() for c in _splitter.split_text(text) if c.strip()]
+
+embeddings = get_embeddings()
+
+def emned_texts(
+    texts: List[str],
+    model: str = get_settings().embedding_model,
+    dimensions: int = get_settings().embedding_dim,
+    batch_size: int = 10
+) -> List[List[float]]:
+    """
+    批量调用 Emnedding 接口，接口与 texts 一一对应的 1024 维向量列表
+    """
+    if not texts:
+        return []
+
+    safe_texts = [t if t.strip() else " " for t in texts]
+    return embeddings.embed_documents(safe_texts)
+
+def embed_query(query: str) -> List[float]:
+    """单挑问题向量化（检索用）"""
+    return embeddings.embed_query(query)
 
 def ingest_text_file(path: Path, tenant_id: str) -> str:
     """将一个 UTF-8 文本文件摄取进知识库，使其内容之后可被该租户检索到。
@@ -26,10 +84,23 @@ def ingest_text_file(path: Path, tenant_id: str) -> str:
     if not text:
         raise ValueError(f"文件内容为空: {path}")
 
-
     # 获取分类
     source_path = path.resolve().relative_to(DATA_ROOT.resolve()).as_posix()
     scope = resolve_scope(source_path)
 
-    with psycopg.connect(PG_DSN)
-    raise NotImplementedError
+    # 向数据库插入记录
+    with psycopg.connect(get_settings().database_url) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO documents (tenant_id, source_path, scope, status)
+                VALUES (%s, %s, %s, %s)
+                RETURNING id
+                """,
+                (tenant_id, source_path, scope, "processing")
+            )
+        conn.commit()
+
+    # 切分 -> 向量化 -> 写入 milvus
+    try:
+        chunks = split_text(text)

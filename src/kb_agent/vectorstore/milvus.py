@@ -85,7 +85,7 @@ def truncate_utf8(text: str, max_bytes: int = 8192) -> str:
     return encoded[:max_bytes].decode("utf-8", errors="ignore")
 
 
-def insert_chunks(client: MilvusClient, rows: list[dict], tenant_id=1, batch_size=100) -> None:
+def insert_chunks(client: MilvusClient, rows: list[dict], tenant_id=1, batch_size=100):
     """批量写入文本块。
 
     输入：

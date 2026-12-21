@@ -13,7 +13,7 @@ class Settings(BaseSettings):
     embedding_base_url: str = "https://api.openai.com/v1"
     embedding_api_key: str = ""
     embedding_model: str = "text-embedding-3-small"
-    embedding_dim: int = 1536
+    embedding_dim: int = 1024
 
     milvus_uri: str = "http://localhost:19530"
     milvus_collection: str = "kb_chunks"
