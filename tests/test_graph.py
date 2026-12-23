@@ -1,11 +1,8 @@
 from types import SimpleNamespace
 
-import pytest
-
 from kb_agent.graph import builder
 
 
-@pytest.mark.skip(reason="graph/builder.py 核心实现待手写，完成后移除 skip 并按实际实现调整 mock")
 def test_graph_wires_retrieve_then_generate(monkeypatch):
     monkeypatch.setattr(
         builder, "retrieve", lambda s: {"contexts": [{"text": "公司年假 10 天"}]}

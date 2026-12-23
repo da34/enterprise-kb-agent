@@ -1,7 +1,10 @@
 from langgraph.checkpoint.base import BaseCheckpointSaver
-from langgraph.graph.state import CompiledStateGraph
+from langgraph.graph.state import END, START, CompiledStateGraph, StateGraph
 
 from kb_agent.graph.state import RAGState
+from kb_agent.ingestion.pipeline import embed_query
+from kb_agent.llm import get_chat_model
+from kb_agent.vectorstore.milvus import get_client, search
 
 
 def retrieve(state: RAGState) -> dict:
@@ -15,7 +18,24 @@ def retrieve(state: RAGState) -> dict:
         - 问题的向量化所用模型必须与摄取阶段一致。
         - 无相关结果时 contexts 为空列表，不应抛异常。
     """
-    raise NotImplementedError
+    tenant_id = state.get("tenant_id", "")
+    question = state.get("question", "")
+    if not question or not tenant_id:
+        return {"contexts": []}
+
+    vector = embed_query(question)
+    raw = search(get_client(), vector, tenant_id, [], 5)
+    hits = raw[0] if raw else []
+
+    contexts = [
+        {
+            "text": hit["entity"]["text"],
+            "document_id": hit["entity"].get("document_id", ""),
+            "score": hit["distance"],
+        }
+        for hit in hits
+    ]
+    return {"contexts": contexts}
 
 
 def generate(state: RAGState) -> dict:
@@ -28,7 +48,20 @@ def generate(state: RAGState) -> dict:
         - 回答只能依据 contexts 中的资料；资料不足或 contexts 为空时，要明确表示无法回答，
           不得凭模型自身知识编造。
     """
-    raise NotImplementedError
+    contexts = state.get("contexts") or []
+    question = state.get("question", "")
+    if not contexts:
+        return {"answer": "抱歉，知识库没有找到相关信息，无法回答"}
+
+    context_text = "\n\n".join(c["text"] for c in contexts)
+    prompt = (
+        "你是一个企业知识库助手。请严格根据下面的参考资料回答问题；"
+        "如果参考资料里没有答案，请直接说明无法回答，不要编造。\n\n"
+        f"参考资料：\n{context_text}\n\n"
+        f"问题：{question}"
+    )
+    resp = get_chat_model().invoke(prompt)
+    return {"answer": resp.content}
 
 
 def build_graph(checkpointer: BaseCheckpointSaver | None = None) -> CompiledStateGraph:
@@ -43,4 +76,10 @@ def build_graph(checkpointer: BaseCheckpointSaver | None = None) -> CompiledStat
         - 调用方传入 tenant_id 与 question 即可运行，返回的最终状态含 answer。
         - 节点引用需保证测试中可通过替换模块级函数来 mock。
     """
-    raise NotImplementedError
+    graph = StateGraph(RAGState)
+    graph.add_node("retrieve", retrieve)
+    graph.add_node("generate", generate)
+    graph.add_edge(START, "retrieve")
+    graph.add_edge("retrieve", "generate")
+    graph.add_edge("generate", END)
+    return graph.compile(checkpointer=checkpointer)
