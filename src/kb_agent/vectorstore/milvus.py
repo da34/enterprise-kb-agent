@@ -1,5 +1,4 @@
-from enum import auto
-from pydoc import cli
+import json
 
 from pymilvus import DataType, MilvusClient
 
@@ -30,7 +29,7 @@ def get_client() -> MilvusClient:
     """
     config = get_settings()
     client = MilvusClient(uri=config.milvus_uri, token="root:Milvus")
-    raise client
+    return client
 
 
 def ensure_collection(client: MilvusClient) -> None:
@@ -44,26 +43,27 @@ def ensure_collection(client: MilvusClient) -> None:
     """
     schema = client.create_schema(
         auto_id=True,  # 自动生成主键 id
-        enable_dynamic_field=False,
+        enable_dynamic_field=True,
     )
-    schema.add_field(field_name="id", is_primay=True, datatype=DataType.INT64)
+    schema.add_field(field_name="id", is_primary=True, datatype=DataType.INT64)
     # 向量字段
-    schema.add_field(field_name="vector", datatype=DataType.FLOAT16_VECTOR, dim=expected_dim)
+    schema.add_field(field_name="vector", datatype=DataType.FLOAT_VECTOR, dim=expected_dim)
 
     # 标量字段
-    schema.add_field(field_name="text", datatype=DataType.VARCHAR, max_lenggth=8192)
-    schema.add_field(field_name="source_path", datatype=DataType.VARCHAR, max_lenggth=512)
-    schema.add_field(field_name="scope", datatype=DataType.VARCHAR, max_lenggth=32)
+    schema.add_field(field_name="text", datatype=DataType.VARCHAR, max_length=8192)
+    schema.add_field(field_name="source_path", datatype=DataType.VARCHAR, max_length=512)
+    schema.add_field(field_name="scope", datatype=DataType.VARCHAR, max_length=32)
+    schema.add_field(field_name="document_id", datatype=DataType.VARCHAR, max_length=64)
 
     # 多租户字段
     schema.add_field(
-        field_name="tenant_id", datatype=DataType.VARCHAR, max_lenggth=64, is_partition_key=True
+        field_name="tenant_id", datatype=DataType.VARCHAR, max_length=64, is_partition_key=True
     )
     # 配置向量索引
     index_params = client.prepare_index_params()
-    index_params.add_index(field_name="vector", mertic_type="COSINE")
-    index_params.add_index(field_name="scope", mertic_type="INVERTED")
-    index_params.add_index(field_name="tenant_id", mertic_type="INVERTED")
+    index_params.add_index(field_name="vector", metric_type="COSINE")
+    index_params.add_index(field_name="scope", index_type="INVERTED")
+    index_params.add_index(field_name="tenant_id", index_type="INVERTED")
 
     # 创建集合
     # 存在就跳过
@@ -85,7 +85,7 @@ def truncate_utf8(text: str, max_bytes: int = 8192) -> str:
     return encoded[:max_bytes].decode("utf-8", errors="ignore")
 
 
-def insert_chunks(client: MilvusClient, rows: list[dict], tenant_id=1, batch_size=100):
+def insert_chunks(client: MilvusClient, rows: list[dict], tenant_id="1", batch_size=100):
     """批量写入文本块。
 
     输入：
@@ -111,6 +111,7 @@ def insert_chunks(client: MilvusClient, rows: list[dict], tenant_id=1, batch_siz
                 "text": truncate_utf8(chunk["text"], max_bytes=8192),
                 "source_path": truncate_utf8(source_path, max_bytes=512),
                 "scope": chunk.get("scope") or resolve_scope(source_path),
+                "document_id": chunk["document_id"],
                 "tenant_id": tenant_id,
             }
         )
@@ -144,11 +145,16 @@ def search(
 
     if not tenant_id:
         return []
+
+    filter_expr = f"tenant_id == {json.dumps(tenant_id)}"
+    if scope:
+        filter_expr += f" and scope in {json.dumps(scope, ensure_ascii=False)}"
     result = client.search(
         collection_name=collection_name,
         data=[vector],
-        limit=int,
-        filter=f"tenant_id == {tenant_id} and scope in {scope}",
-        output_fields=["text", "source_path", "scope", "tenant_id"],
+        limit=k,
+        filter=filter_expr,
+        output_fields=["text", "source_path", "scope", "tenant_id", "document_id"],
     )
+    # print(result)
     return result
